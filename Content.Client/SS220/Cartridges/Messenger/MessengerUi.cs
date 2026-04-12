@@ -83,6 +83,11 @@ public sealed partial class MessengerUi : UIFragment
                 _fragment.UpdateChatsState(_messengerUiState);
         };
 
+        _fragment.OnNotificationSoundChanged += soundIndex =>
+        {
+            userInterface.SendMessage(new CartridgeUiMessage(new MessengerChangeSoundUiEvent(soundIndex)));
+        };
+
         if (_messengerUiState == null)
         {
             var message = new MessengerUpdateStateUiEvent(true);
@@ -190,6 +195,9 @@ public sealed partial class MessengerUi : UIFragment
             case MessengerErrorUiState errorUiState:
                 ErrorUiState(errorUiState);
                 UpdateUiState();
+                return;
+            case MessengerSoundSettingsUiState soundSettings:
+                _fragment?.UpdateSoundSettings(soundSettings.SoundCount, soundSettings.CurrentSound);
                 return;
         }
 

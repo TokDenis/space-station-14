@@ -55,3 +55,9 @@ public sealed class MessengerMuteChatUiMessageEvent(uint chatId) : CartridgeMess
 {
     public uint ChatId = chatId;
 }
+
+[Serializable, NetSerializable]
+public sealed class MessengerChangeSoundUiEvent(int soundIndex) : CartridgeMessageEvent
+{
+    public int SoundIndex = soundIndex;
+}

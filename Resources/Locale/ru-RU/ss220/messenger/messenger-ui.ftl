@@ -6,3 +6,4 @@ messenger-ui-delete = Стереть
 messenger-ui-delete-all = Стереть всё
 messenger-ui-mute-button = 🔇
 messenger-ui-unmute-button = 🔈
+messenger-ui-settings-notification-sound = Звук уведомления

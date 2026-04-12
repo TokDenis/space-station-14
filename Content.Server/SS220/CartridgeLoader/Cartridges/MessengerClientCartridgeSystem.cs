@@ -245,6 +245,13 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
                 ent.Comp.SendState = true;
                 break;
             }
+
+            case MessengerChangeSoundUiEvent e:
+            {
+                ent.Comp.CurrentSound = e.SoundIndex;
+                ent.Comp.PlayMusic = true;
+                break;
+            }
         }
     }
 
@@ -263,6 +270,10 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
 
     private void OnUiReady(Entity<MessengerClientCartridgeComponent> ent, ref CartridgeUiReadyEvent args)
     {
+        EnqueueUiState(
+            args.Loader,
+            new MessengerSoundSettingsUiState(ent.Comp.Sound.List.Count, ent.Comp.CurrentSound));
+
         if (ent.Comp.ActiveServer != null)
             return;
 

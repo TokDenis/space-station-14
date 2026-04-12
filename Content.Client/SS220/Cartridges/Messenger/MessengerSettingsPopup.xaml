@@ -1,0 +1,13 @@
+<messenger:MessengerSettingsPopup
+    xmlns:messenger="clr-namespace:Content.Client.SS220.Cartridges.Messenger"
+    xmlns="https://spacestation14.io">
+    <PanelContainer StyleClasses="BorderedWindowPanel">
+        <BoxContainer Orientation="Vertical" Margin="4 4 4 4">
+            <Label Text="{Loc 'messenger-ui-settings-notification-sound'}"
+                   StyleClasses="LabelSubText"
+                   HorizontalAlignment="Left"
+                   Margin="0 0 0 2"/>
+            <BoxContainer Name="SoundButtonsContainer" Orientation="Horizontal" HorizontalExpand="True"/>
+        </BoxContainer>
+    </PanelContainer>
+</messenger:MessengerSettingsPopup>

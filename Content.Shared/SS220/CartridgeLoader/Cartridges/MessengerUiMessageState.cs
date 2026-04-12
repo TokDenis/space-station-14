@@ -79,3 +79,10 @@ public sealed class MessengerDeleteMsgInChatUiState(uint? chatId) : BoundUserInt
 {
     public uint? ChatId = chatId;
 }
+
+[Serializable, NetSerializable]
+public sealed class MessengerSoundSettingsUiState(int soundCount, int currentSound) : BoundUserInterfaceState
+{
+    public int SoundCount = soundCount;
+    public int CurrentSound = currentSound;
+}
