@@ -3,14 +3,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Content.Server.Administration.Logs;
-using Content.Server.DeviceNetwork.Systems;
 using Content.Server.Power.Components;
 using Content.Shared.Access.Components;
 using Content.Shared.Access.Systems;
 using Content.Shared.Database;
-using Content.Shared.DeviceNetwork;
-using Content.Shared.DeviceNetwork.Components;
-using Content.Shared.DeviceNetwork.Events;
 using Content.Shared.GameTicking;
 using Content.Shared.PDA;
 using Content.Shared.SS220.CartridgeLoader.Cartridges;
@@ -23,13 +19,12 @@ namespace Content.Server.SS220.Messenger;
 
 /// <summary>
 /// System responsible for managing server-side logic for the messenger network.
-/// Handles packet routing, contact registration, chat/message sync, and client updates.
+/// Handles contact registration, chat/message sync, and client updates via entity events.
 /// </summary>
 public sealed class MessengerServerSystem : EntitySystem
 {
     [Dependency] private readonly IAdminLogManager _adminLogger = default!;
     [Dependency] private readonly IGameTiming _gameTiming = default!;
-    [Dependency] private readonly DeviceNetworkSystem _deviceNetworkSystem = default!;
     [Dependency] private readonly AccessReaderSystem _accessSystem = default!;
     [Dependency] private readonly SharedContainerSystem _containerSystem = default!;
     [Dependency] private readonly SharedGameTicker _gameTicker = default!;
@@ -40,7 +35,10 @@ public sealed class MessengerServerSystem : EntitySystem
     public override void Initialize()
     {
         base.Initialize();
-        SubscribeLocalEvent<MessengerServerComponent, DeviceNetworkPacketEvent>(OnNetworkPacket);
+        SubscribeLocalEvent<MessengerServerComponent, MessengerCheckServerEvent>(OnCheckServer);
+        SubscribeLocalEvent<MessengerServerComponent, MessengerRequestStateEvent>(OnRequestState);
+        SubscribeLocalEvent<MessengerServerComponent, MessengerSendMessageEvent>(OnSendMessage);
+        SubscribeLocalEvent<MessengerServerComponent, MessengerDeleteChatMessagesEvent>(OnDeleteChatMessages);
     }
 
     public override void Update(float frameTime)
@@ -68,79 +66,61 @@ public sealed class MessengerServerSystem : EntitySystem
         }
     }
 
-    private void BroadcastToChat(Entity<MessengerServerComponent> ent, ChatId chat, IMessengerCommand cmd)
-    {
-        var members = ent.Comp.GetChat(chat).MembersId;
-        foreach (var memberId in members)
-        {
-            var contact = ent.Comp.GetContact(new ContactId(memberId));
-            foreach (var addr in contact.ActiveAddresses)
-            {
-                Send(ent, addr, cmd);
-            }
-        }
-    }
+    // ─── C2S handlers ────────────────────────────────────────────────────────
 
-    private void HandleCheckServerPacket(Entity<MessengerServerComponent> server,
-        CheckServerCommand cmd,
-        DeviceNetworkPacketEvent args)
+    private void OnCheckServer(Entity<MessengerServerComponent> server, ref MessengerCheckServerEvent args)
     {
-        if (!AccessCheck(server, cmd.DeviceUid))
+        if (!IsServerPowered(server))
             return;
 
-        if (!TryRegisterByIdCard(server, cmd.DeviceUid, args.SenderAddress, out var contactId))
+        if (!AccessCheck(server, args.DeviceUid))
             return;
 
-        Send(server.Owner,
-            args.SenderAddress,
-            new ServerInfoCommand
+        if (!TryRegisterByIdCard(server, args.DeviceUid, args.ClientCartridgeUid, out var contactId))
+            return;
+
+        RaiseLocalEvent(args.ClientCartridgeUid,
+            new MessengerServerInfoEvent
             {
+                ServerUid = server.Owner,
                 ServerName = server.Comp.Name,
                 ContactId = contactId.Id,
             });
     }
 
-    private void HandleRequestStatePacket(
-        Entity<MessengerServerComponent> server,
-        RequestStateCommand cmd,
-        DeviceNetworkPacketEvent args)
+    private void OnRequestState(Entity<MessengerServerComponent> ent, ref MessengerRequestStateEvent args)
     {
-        if (!AuthByIdCard(ref server.Comp, cmd.DeviceUid, out var contactId))
+        if (!IsServerPowered(ent))
             return;
 
-        if (ActiveServersFrequency(Transform(server).MapID).Count == 0)
+        if (!AuthByIdCard(ref ent.Comp, args.DeviceUid, out var contactId))
             return;
 
-        var accessedChats = server.Comp.GetPublicChats();
-        accessedChats.UnionWith(server.Comp.GetPrivateChats(contactId));
+        var accessedChats = ent.Comp.GetPublicChats();
+        accessedChats.UnionWith(ent.Comp.GetPrivateChats(contactId));
 
-        var chatsList = accessedChats.Select(server.Comp.GetChat).ToList();
+        var chatsList = accessedChats.Select(ent.Comp.GetChat).ToList();
 
         //
         // --- CONTACTS SYNC ---
         //
 
-        var knownContacts = cmd.KnownContacts ?? [];
         var actualContactIds = new HashSet<uint>();
-
         foreach (var chat in chatsList)
         {
             actualContactIds.UnionWith(chat.MembersId);
         }
 
-        actualContactIds.ExceptWith(knownContacts);
+        actualContactIds.ExceptWith(args.KnownContacts ?? []);
 
         if (actualContactIds.Count > 0)
         {
-            var contacts = actualContactIds
-                .Select(id => server.Comp.GetContact(new ContactId(id)))
-                .ToList();
-
-            Send(server,
-                args.SenderAddress,
-                new UpdateContactsCommand
+            RaiseLocalEvent(args.ClientCartridgeUid,
+                new MessengerUpdateContactsEvent
                 {
-                    Contacts = contacts,
+                    Contacts = actualContactIds
+                        .Select(id => ent.Comp.GetContact(new ContactId(id)))
+                        .ToList(),
                 });
         }
 
@@ -148,27 +128,22 @@ public sealed class MessengerServerSystem : EntitySystem
         // --- MESSAGES SYNC ---
         //
 
-        var knownMessages = cmd.KnownMessages ?? new HashSet<uint>();
         var requiredMessageIds = new HashSet<uint>();
-
         foreach (var chat in chatsList)
         {
             requiredMessageIds.UnionWith(chat.MessagesId);
         }
 
-        requiredMessageIds.ExceptWith(knownMessages);
+        requiredMessageIds.ExceptWith(args.KnownMessages ?? []);
 
         if (requiredMessageIds.Count > 0)
         {
-            var messages = requiredMessageIds
-                .Select(id => server.Comp.GetMessage(new MessageId(id)))
-                .ToList();
-
-            Send(server,
-                args.SenderAddress,
-                new UpdateMessagesCommand
+            RaiseLocalEvent(args.ClientCartridgeUid,
+                new MessengerUpdateMessagesEvent
                 {
-                    Messages = messages,
+                    Messages = requiredMessageIds
+                        .Select(id => ent.Comp.GetMessage(new MessageId(id)))
+                        .ToList(),
                 });
         }
 
@@ -176,38 +151,34 @@ public sealed class MessengerServerSystem : EntitySystem
         // --- CHATS SYNC ---
         //
 
-        var knownChats = cmd.KnownChats ?? new HashSet<uint>();
         var missingChats = new List<MessengerChat>();
-
         foreach (var chatId in accessedChats)
         {
-            if (!knownChats.Contains(chatId.Id))
-                missingChats.Add(server.Comp.GetChat(chatId));
+            if (!(args.KnownChats ?? []).Contains(chatId.Id))
+                missingChats.Add(ent.Comp.GetChat(chatId));
         }
 
         if (missingChats.Count > 0)
         {
-            Send(server,
-                args.SenderAddress,
-                new UpdateChatsCommand
+            RaiseLocalEvent(args.ClientCartridgeUid,
+                new MessengerUpdateChatsEvent
                 {
                     Chats = missingChats,
                 });
         }
     }
 
-    private void HandleSendMessage(Entity<MessengerServerComponent> ent,
-        SendMessageCommand cmd,
-        DeviceNetworkPacketEvent args)
+    private void OnSendMessage(Entity<MessengerServerComponent> ent, ref MessengerSendMessageEvent args)
     {
         // 1. auth
-        if (!AuthByIdCard(ref ent.Comp, cmd.DeviceUid, out var contactId))
+        if (!IsServerPowered(ent))
             return;
 
-        if (ActiveServersFrequency(Transform(ent).MapID).Count == 0)
+        // 2. auth
+        if (!AuthByIdCard(ref ent.Comp, args.DeviceUid, out var contactId))
             return;
 
-        var chatId = new ChatId(cmd.ChatId);
+        var chatId = new ChatId(args.ChatId);
 
         var accessible = ent.Comp.GetPublicChats();
         accessible.UnionWith(ent.Comp.GetPrivateChats(contactId));
@@ -216,16 +187,16 @@ public sealed class MessengerServerSystem : EntitySystem
         {
             _adminLogger.Add(LogType.MessengerServer,
                 LogImpact.Low,
-                $"Unauthorized message from {args.Sender}: chat {cmd.ChatId}");
+                $"Unauthorized message from device {args.DeviceUid}: chat {args.ChatId}");
             return;
         }
 
-        // 2. build message
+        // 3. build message
         var message = new MessengerMessage(
-            cmd.ChatId,
+            args.ChatId,
             contactId.Id,
             _gameTiming.CurTime.Subtract(_gameTicker.RoundStartTimeSpan),
-            cmd.MessageText);
+            args.MessageText);
 
         var msgKey = ent.Comp.AddMessage(message);
         message.Id = msgKey.Id;
@@ -234,65 +205,58 @@ public sealed class MessengerServerSystem : EntitySystem
         chat.MessagesId.Add(msgKey.Id);
         chat.LastMessageId = msgKey.Id;
 
-        // 3. broadcast
+        // 4. broadcast
         BroadcastToChat(ent,
             chatId,
-            new NewMessageCommand
+            new MessengerNewMessageEvent
             {
                 ChatId = chatId.Id,
                 Message = message,
             });
     }
 
-    private void HandleDeleteMessagesInChat(
-        Entity<MessengerServerComponent> server,
-        DeleteChatMessagesCommand cmd,
-        DeviceNetworkPacketEvent args)
+    private void OnDeleteChatMessages(Entity<MessengerServerComponent> ent, ref MessengerDeleteChatMessagesEvent args)
     {
-        if (!AuthByIdCard(ref server.Comp, cmd.DeviceUid, out _))
+        if (!IsServerPowered(ent))
             return;
 
-        var chat = server.Comp.GetChat(new ChatId(cmd.ChatId));
+        if (!AuthByIdCard(ref ent.Comp, args.DeviceUid, out _))
+            return;
+
+        var chat = ent.Comp.GetChat(new ChatId(args.ChatId));
 
         foreach (var messageId in chat.MessagesId)
         {
-            server.Comp.DeleteMessage(new MessageId(messageId));
+            ent.Comp.DeleteMessage(new MessageId(messageId));
         }
 
         chat.MessagesId.Clear();
         chat.LastMessageId = null;
 
-        Send(server,
-            args.SenderAddress,
-            new ChatMessageClearedCommand
+        RaiseLocalEvent(args.ClientCartridgeUid,
+            new MessengerChatClearedEvent
             {
-                ChatId = cmd.ChatId,
+                ChatId = args.ChatId,
             });
     }
 
-    private void OnNetworkPacket(Entity<MessengerServerComponent> ent, ref DeviceNetworkPacketEvent args)
+    // ─── Helpers ─────────────────────────────────────────────────────────────
+
+    private void BroadcastToChat(Entity<MessengerServerComponent> ent, ChatId chat, MessengerNewMessageEvent evt)
     {
-        if (!args.Data.TryGetValue(MessengerNetKeys.Command, out IMessengerCommand? msg))
-            return;
-
-        switch (msg)
+        var members = ent.Comp.GetChat(chat).MembersId;
+        foreach (var memberId in members)
         {
-            case CheckServerCommand checkServer:
-                HandleCheckServerPacket(ent, checkServer, args);
-                break;
-
-            case SendMessageCommand send:
-                HandleSendMessage(ent, send, args);
-                break;
-
-            case RequestStateCommand req:
-                HandleRequestStatePacket(ent, req, args);
-                break;
-
-            case DeleteChatMessagesCommand del:
-                HandleDeleteMessagesInChat(ent, del, args);
-                break;
+            foreach (var cartridgeUid in ent.Comp.GetClientCartridges(new ContactId(memberId)))
+            {
+                RaiseLocalEvent(cartridgeUid, evt);
+            }
         }
+    }
+
+    private bool IsServerPowered(Entity<MessengerServerComponent> server)
+    {
+        return TryComp<ApcPowerReceiverComponent>(server.Owner, out var power) && power.Powered;
     }
 
     private bool AuthByIdCard(
@@ -311,7 +275,7 @@ public sealed class MessengerServerSystem : EntitySystem
     private bool TryRegisterByIdCard(
         Entity<MessengerServerComponent> server,
         EntityUid device,
-        string netAddress,
+        EntityUid clientCartridgeUid,
         [NotNullWhen(true)] out ContactId? contactId)
     {
         contactId = null;
@@ -320,46 +284,19 @@ public sealed class MessengerServerSystem : EntitySystem
             return false;
 
         if (server.Comp.GetContactId(idCardUid.Value, out contactId))
+        {
+            // re-registration: update cartridge routing
+            server.Comp.RegisterClientCartridge(contactId, clientCartridgeUid);
             return true;
+        }
 
-        RegisterAndInitNewClient(server.Owner,
+        RegisterAndInitNewClient(server,
             idCardUid.Value,
             idCardComponent.FullName ?? Loc.GetString("game-ticker-unknown-role"),
-            netAddress,
-            ref server.Comp,
+            clientCartridgeUid,
             out contactId);
 
         return true;
-    }
-
-    private void Send(EntityUid server, string address, IMessengerCommand cmd)
-    {
-        var payload = new NetworkPayload
-        {
-            [MessengerNetKeys.Command] = cmd,
-        };
-
-        _deviceNetworkSystem.QueuePacket(server, address, payload);
-    }
-
-    public List<uint> ActiveServersFrequency(MapId mapId)
-    {
-        var activeServersFrequency = new List<uint>();
-
-        var servers =
-            EntityQuery<DeviceNetworkComponent, MessengerServerComponent, ApcPowerReceiverComponent,
-                TransformComponent>();
-
-        foreach (var (deviceNet, _, power, transform) in servers)
-        {
-            if (transform.MapID != mapId || !power.Powered)
-                continue;
-
-            if (deviceNet.ReceiveFrequency != null)
-                activeServersFrequency.Add(deviceNet.ReceiveFrequency.Value);
-        }
-
-        return activeServersFrequency;
     }
 
     private bool AccessCheck(Entity<MessengerServerComponent> server, EntityUid device)
@@ -394,85 +331,64 @@ public sealed class MessengerServerSystem : EntitySystem
     }
 
     /// <summary>
-    /// create new contact by clientEntityUid and init private chats for it
+    /// Creates a new contact and initialises private chats between it and all existing contacts.
     /// </summary>
-    /// <param name="serverUid">The EntityUid of the messenger server</param>
-    /// <param name="clientEntityUid">Client EntityUid</param>
-    /// <param name="fullName">Contact full name</param>
-    /// <param name="netAddress">Installed client network address</param>
-    /// <param name="component">MessengerServerComponent</param>
-    /// <param name="newContactId">out newContactId of client</param>
     private void RegisterAndInitNewClient(
-        EntityUid serverUid,
-        EntityUid clientEntityUid,
+        Entity<MessengerServerComponent> server,
+        EntityUid idCardUid,
         string fullName,
-        string netAddress,
-        ref MessengerServerComponent component,
+        EntityUid clientCartridgeUid,
         out ContactId newContactId)
     {
-        newContactId = component.AddEntityContact(clientEntityUid, fullName, netAddress);
+        newContactId = server.Comp.AddEntityContact(idCardUid, fullName);
+        server.Comp.RegisterClientCartridge(newContactId, clientCartridgeUid);
 
         // for now all entity can write others
         // add chat with yourself to private chats
         // and chats with every entity client
         var chatsList = new List<ChatId>();
 
-        foreach (var (_, contact) in component.GetClientToContact())
+        foreach (var (_, existingContactId) in server.Comp.GetClientToContact())
         {
-            var contactData = component.GetContact(contact);
-            var newContactData = component.GetContact(newContactId);
+            var existingContact = server.Comp.GetContact(existingContactId);
+            var newContact = server.Comp.GetContact(newContactId);
 
-            var chatName = $"{contactData.Name} and {newContactData.Name}";
-
-            // when we add chat for contact its self, change name to favorites chat where user can write notes
-            if (contact.Id == newContactId.Id)
-            {
-                chatName = Loc.GetString("messenger-ui-favorites-chat");
-            }
+            var chatName = existingContactId.Id == newContactId.Id
+                ? Loc.GetString("messenger-ui-favorites-chat")
+                : $"{existingContact.Name} and {newContact.Name}";
 
             // create new chat
-            var chatId = component.AddChat(
+            var chatId = server.Comp.AddChat(
                 new MessengerChat(chatName,
                     MessengerChatKind.Contact,
-                    [contact.Id, newContactId.Id]));
+                    [existingContactId.Id, newContactId.Id]));
 
             // add to list for later insert
             chatsList.Add(chatId);
 
             // add new chat to existed contact
-            component.AddPrivateChats(contact, chatId);
+            server.Comp.AddPrivateChats(existingContactId, chatId);
 
-            var chatState = component.GetChat(chatId);
+            var chatState = server.Comp.GetChat(chatId);
 
-            // sending net packet with new chat + new contact info для всех адресов контакта
-            var updateChatCmd = new UpdateChatsCommand
+            // notify all existing clients of this contact about the new chat and new contact
+            var updateChatEvt = new MessengerUpdateChatsEvent { Chats = [chatState] };
+            var updateContactEvt = new MessengerUpdateContactsEvent { Contacts = [newContact] };
+
+            foreach (var existingCartridgeUid in server.Comp.GetClientCartridges(existingContactId))
             {
-                Chats = [chatState]
-            };
-
-            var updateContactCmd = new UpdateContactsCommand
-            {
-                Contacts = [newContactData]
-            };
-
-            foreach (var activeAddress in contactData.ActiveAddresses)
-            {
-                Send(serverUid, activeAddress, updateChatCmd);
-                Send(serverUid, activeAddress, updateContactCmd);
+                RaiseLocalEvent(existingCartridgeUid, updateChatEvt);
+                RaiseLocalEvent(existingCartridgeUid, updateContactEvt);
             }
         }
 
         // add created chats to new contact private chats
-        component.AddPrivateChats(newContactId, chatsList);
+        server.Comp.AddPrivateChats(newContactId, chatsList);
     }
 
     /// <summary>
-    /// If client already registered ui state can be fast restored to minimize network load
+    /// Restores the full UI state for a contact identified by the id card in the given loader.
     /// </summary>
-    /// <param name="loader">Device with loaded id card (for now only id card can be authenticator)</param>
-    /// <param name="component">MessengerServerComponent</param>
-    /// <param name="messengerUiState">out MessengerUiState</param>
-    /// <returns>Returns true when the state was successfully restored</returns>
     public bool RestoreContactUIStateIdCard(
         EntityUid loader,
         ref MessengerServerComponent component,
@@ -523,11 +439,8 @@ public sealed class MessengerServerSystem : EntitySystem
         }
 
         // start to make messengerUiState
-        var messengerUi = new MessengerUiState
-        {
-            // add client contact
-            ClientContact = clientContact,
-        };
+        // add client contact
+        var messengerUi = new MessengerUiState { ClientContact = clientContact };
 
         // add available chats
         for (var i = 0; i < chatsList.Count; i++)

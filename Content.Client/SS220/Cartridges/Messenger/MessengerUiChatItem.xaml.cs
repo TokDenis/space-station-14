@@ -22,9 +22,10 @@ public sealed partial class MessengerUiChatItem : BoxContainer
     {
         RobustXamlLoader.Load(this);
         ChatName.Text = chatName;
+        ChatName.FontColorOverride = isNewMessage ? Color.FromHex("#f0c040") : Color.FromHex("#dddddd");
 
-        LastMessage.FontColorOverride = isNewMessage ? Color.DarkGoldenrod : Color.DarkGray;
-        LastMessage.Text = Truncate(lastMessage, 40);
+        LastMessage.FontColorOverride = Color.FromHex("#777777");
+        LastMessage.Text = Truncate(lastMessage, 38);
 
         OpenChatHistoryButton.OnPressed += onPressedOpenChatHistory;
     }

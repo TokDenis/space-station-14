@@ -138,16 +138,6 @@
   frequency: 1280
 
 - type: deviceFrequency
-  id: MessengerClient
-  name: device-frequency-prototype-name-msg-client
-  frequency: 2203
-
-- type: deviceFrequency
-  id: MessengerServer
-  name: device-frequency-prototype-name-msg-server
-  frequency: 2204
-
-- type: deviceFrequency
   id: Xenoborg
   name: device-frequency-prototype-name-xenoborg
   frequency: 2004

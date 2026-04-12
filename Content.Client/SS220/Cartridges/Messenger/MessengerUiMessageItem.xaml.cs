@@ -12,12 +12,20 @@ public sealed partial class MessengerUiMessageItem : BoxContainer
 {
     private static readonly StyleBoxFlat StyleBoxRight = new()
     {
-        BackgroundColor = Color.FromHex("#03adfc20"),
+        BackgroundColor = Color.FromHex("#1a6a9a55"),
+        BorderColor = Color.FromHex("#1a6a9a80"),
+        BorderThickness = new Thickness(1),
+        ContentMarginLeftOverride = 2,
+        ContentMarginRightOverride = 2,
     };
 
     private static readonly StyleBoxFlat StyleBoxLeft = new()
     {
-        BackgroundColor = Color.FromHex("#59595920"),
+        BackgroundColor = Color.FromHex("#3a3a3a55"),
+        BorderColor = Color.FromHex("#5a5a5a80"),
+        BorderThickness = new Thickness(1),
+        ContentMarginLeftOverride = 2,
+        ContentMarginRightOverride = 2,
     };
 
     public MessengerUiMessageItem()
@@ -42,7 +50,8 @@ public sealed partial class MessengerUiMessageItem : BoxContainer
 
         MessageLabel.SetMessage(message);
 
-        TimeLabel.Text = $"{timeSpan:hh\\:mm\\:ss}";
+        TimeLabel.Text = $"{timeSpan:hh\\:mm}";
+        TimeLabel.FontColorOverride = Color.FromHex("#888888");
         TimeLabel.Align = alignMode;
     }
 }

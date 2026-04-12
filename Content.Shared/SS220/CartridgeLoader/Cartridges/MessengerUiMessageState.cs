@@ -33,6 +33,7 @@ public sealed class MessengerChatUiState(
     public int SortNumber = sortNumber;
     public bool NewMessages = true;
     public bool ForceUpdate;
+    public bool IsMuted;
 }
 
 [Serializable, NetSerializable]

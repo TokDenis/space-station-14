@@ -43,12 +43,10 @@ public sealed class MessengerContact
 {
     public uint Id;
     public string? Name;
-    public HashSet<string> ActiveAddresses = new();
 
-    public MessengerContact(string name, string netAddress)
+    public MessengerContact(string name)
     {
         Name = name;
-        ActiveAddresses.Add(netAddress);
     }
 
     public MessengerContact()

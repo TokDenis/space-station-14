@@ -61,6 +61,17 @@ public sealed partial class MessengerUi : UIFragment
             userInterface.SendMessage(new CartridgeUiMessage(message));
         };
 
+        _fragment.OnMuteChatPressed += chatId =>
+        {
+            userInterface.SendMessage(new CartridgeUiMessage(new MessengerMuteChatUiMessageEvent(chatId)));
+
+            if (_messengerUiState?.Chats.TryGetValue(chatId, out var chat) == true)
+            {
+                chat.IsMuted = !chat.IsMuted;
+                UpdateUiState();
+            }
+        };
+
         _fragment.OnBackButtonPressed += _ =>
         {
             _fragment.SearchString = null;

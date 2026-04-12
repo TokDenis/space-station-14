@@ -22,10 +22,27 @@ public sealed partial class MessengerClientCartridgeComponent : Component
 
     public TimeSpan NextServerScanTime;
     public TimeSpan ServerScanInterval = TimeSpan.FromSeconds(5);
+
+    // Own contact id on active server, used to skip ringtone for own messages
+    public uint? OwnContactId;
+
+    // Chat ids for which notifications are muted
+    public HashSet<uint> MutedChats = new();
+    public bool PlayMusic = false;
+    [DataField]
+    public SoundInfo Sound;
+    public int CurrentSound = 0;
+
+    [DataDefinition]
+    public sealed partial class SoundInfo
+    {
+        [DataField] public List<string> List;
+        [DataField] public float Volume;
+        [DataField] public float Range;
+    }
 }
 
 public sealed class ServerInfo
 {
     public string Name = "";
-    public string Address = "";
 }

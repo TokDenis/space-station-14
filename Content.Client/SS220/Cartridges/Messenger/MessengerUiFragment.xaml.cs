@@ -16,6 +16,7 @@ public sealed partial class MessengerUiFragment : BoxContainer
     public event Action<uint>? OnHistoryViewPressed;
     public event Action<bool>? OnBackButtonPressed;
     public event Action<uint>? OnClearChatPressed;
+    public event Action<uint>? OnMuteChatPressed;
 
     public uint CurrentChat;
     public string? SearchString;
@@ -36,6 +37,8 @@ public sealed partial class MessengerUiFragment : BoxContainer
             OnClearChatPressed?.Invoke(CurrentChat);
             MessageInput.Clear();
         };
+
+        MuteCurrentChatButton.OnPressed += _ => OnMuteChatPressed?.Invoke(CurrentChat);
 
         BackButton.OnPressed += _ =>
         {
@@ -92,6 +95,7 @@ public sealed partial class MessengerUiFragment : BoxContainer
         BackButton.Visible = false;
         MessageInput.Visible = false;
         SendButton.Visible = false;
+        MuteCurrentChatButton.Visible = false;
         ClearCurrentChatButton.Visible = false;
         ErrorLabel.Visible = false;
     }
@@ -149,12 +153,15 @@ public sealed partial class MessengerUiFragment : BoxContainer
             }
 
             ChatNameLabel.Text = ChatName(messengerUiState, chat);
+            MuteCurrentChatButton.Text = Loc.GetString(
+                chat.IsMuted ? "messenger-ui-mute-button" : "messenger-ui-unmute-button");
         }
 
         ChatNameLabel.Visible = true;
         BackButton.Visible = true;
         MessageInput.Visible = true;
         SendButton.Visible = true;
+        MuteCurrentChatButton.Visible = true;
         ClearCurrentChatButton.Visible = true;
         ErrorLabel.Visible = false;
     }
@@ -167,6 +174,7 @@ public sealed partial class MessengerUiFragment : BoxContainer
         BackButton.Visible = false;
         MessageInput.Visible = false;
         SendButton.Visible = false;
+        MuteCurrentChatButton.Visible = false;
         ClearCurrentChatButton.Visible = false;
 
         ErrorLabel.Visible = true;

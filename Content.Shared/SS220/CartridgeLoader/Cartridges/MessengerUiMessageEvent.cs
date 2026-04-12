@@ -49,3 +49,9 @@ public sealed class MessengerClearChatUiMessageEvent(uint chatId) : CartridgeMes
 {
     public uint ChatId = chatId;
 }
+
+[Serializable, NetSerializable]
+public sealed class MessengerMuteChatUiMessageEvent(uint chatId) : CartridgeMessageEvent
+{
+    public uint ChatId = chatId;
+}

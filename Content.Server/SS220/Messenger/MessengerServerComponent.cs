@@ -12,8 +12,11 @@ public sealed partial class MessengerServerComponent : Component
     [DataField("serverName")]
     public string Name = "";
 
-    // store EntityUid as authentication entity to contactKey
+    // auth: idCard EntityUid → contactId
     private readonly Dictionary<EntityUid, ContactId> _clientToContact = new();
+
+    // routing: contactId → set of active client cartridge EntityUids
+    private readonly Dictionary<ContactId, HashSet<EntityUid>> _contactClients = new();
 
     // store contact info by contactKey
     private readonly SequencedStore<ContactId, MessengerContact> _contactsStore = new();
@@ -67,15 +70,35 @@ public sealed partial class MessengerServerComponent : Component
         return [.._publicChats];
     }
 
-    public ContactId AddEntityContact(EntityUid uid, string name, string netAddress)
+    public ContactId AddEntityContact(EntityUid uid, string name)
     {
         if (_clientToContact.TryGetValue(uid, out var existing))
             return existing;
 
-        var contactId = _contactsStore.Add(new MessengerContact(name, netAddress));
+        var contactId = _contactsStore.Add(new MessengerContact(name));
         _clientToContact.Add(uid, contactId);
 
         return contactId;
+    }
+
+    /// <summary>Associates a client cartridge entity with a contact for S2C event routing.</summary>
+    public void RegisterClientCartridge(ContactId contactId, EntityUid cartridgeUid)
+    {
+        if (!_contactClients.TryGetValue(contactId, out var set))
+        {
+            set = [];
+            _contactClients[contactId] = set;
+        }
+
+        set.Add(cartridgeUid);
+    }
+
+    /// <summary>Returns all active client cartridge entities for a contact.</summary>
+    public IReadOnlySet<EntityUid> GetClientCartridges(ContactId contactId)
+    {
+        return _contactClients.TryGetValue(contactId, out var set)
+            ? set
+            : (IReadOnlySet<EntityUid>) new HashSet<EntityUid>();
     }
 
     public void UpdateContactName(ContactId id, string? name)

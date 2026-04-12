@@ -3,30 +3,31 @@
 using Content.Server.Administration.Logs;
 using Content.Server.CartridgeLoader;
 using Content.Server.Chat.Systems;
-using Content.Server.DeviceNetwork.Systems;
+using Content.Server.Power.Components;
 using Content.Server.SS220.Messenger;
 using Content.Shared.CartridgeLoader;
 using Content.Shared.Database;
-using Content.Shared.DeviceNetwork;
-using Content.Shared.DeviceNetwork.Events;
-using Content.Shared.PDA.Ringer;
 using Content.Shared.SS220.CartridgeLoader.Cartridges;
 using Content.Shared.SS220.Messenger;
+using Robust.Shared.Audio;
+using Robust.Shared.Audio.Systems;
 using Robust.Shared.Timing;
+using Robust.Shared.Player;
+using Robust.Shared.Utility;
 
 namespace Content.Server.SS220.CartridgeLoader.Cartridges;
 
 public sealed class MessengerClientCartridgeSystem : EntitySystem
 {
     [Dependency] private readonly CartridgeLoaderSystem _cartridgeLoaderSystem = default!;
-    [Dependency] private readonly DeviceNetworkSystem _deviceNetworkSystem = default!;
     [Dependency] private readonly MessengerServerSystem _messengerServerSystem = default!;
     [Dependency] private readonly IAdminLogManager _adminLogger = default!;
     [Dependency] private readonly ChatSystem _chat = default!;
     [Dependency] private readonly IGameTiming _timing = default!;
+    [Dependency] private readonly SharedAudioSystem _audio = default!;
+    [Dependency] private readonly SharedTransformSystem _xform = default!;
 
-    // queue for ui states, if sent too often, then some states are lost,
-    // send one state per update
+    // queue for ui states — send one state per update to avoid dropped frames
     private readonly Queue<QueueBoundUserInterfaceState> _statesQueue = new();
 
     public override void Initialize()
@@ -35,7 +36,15 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
         SubscribeLocalEvent<MessengerClientCartridgeComponent, CartridgeMessageEvent>(OnUiMessage);
         SubscribeLocalEvent<MessengerClientCartridgeComponent, CartridgeUiReadyEvent>(OnUiReady);
         SubscribeLocalEvent<MessengerClientCartridgeComponent, CartridgeAddedEvent>(OnInstall);
-        SubscribeLocalEvent<MessengerClientCartridgeComponent, DeviceNetworkPacketEvent>(OnNetworkPacket);
+
+        // S2C events raised by MessengerServerSystem
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerServerInfoEvent>(OnServerInfo);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerUpdateContactsEvent>(OnUpdateContacts);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerUpdateChatsEvent>(OnUpdateChats);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerUpdateMessagesEvent>(OnUpdateMessages);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerNewMessageEvent>(OnNewMessage);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerChatClearedEvent>(OnChatCleared);
+        SubscribeLocalEvent<MessengerClientCartridgeComponent, MessengerServerErrorEvent>(OnServerError);
     }
 
     public override void Update(float frameTime)
@@ -48,14 +57,24 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
         }
 
         var now = _timing.CurTime;
-        var query = EntityQueryEnumerator<MessengerClientCartridgeComponent>();
+        var query = EntityQueryEnumerator<MessengerClientCartridgeComponent, TransformComponent>();
 
-        while (query.MoveNext(out var uid, out var comp))
+        while (query.MoveNext(out var uid, out var comp, out var xform))
         {
-            if (TerminatingOrDeleted(comp.ActiveServer))
+            if (comp.PlayMusic)
             {
-                comp.ActiveServer = null;
+                comp.PlayMusic = false;
+                _audio.PlayEntity(
+                    GetSound(comp),
+                    Filter.Empty().AddInRange(_xform.GetMapCoordinates(uid, xform), comp.Sound.Range),
+                    comp.Loader,
+                    true,
+                    AudioParams.Default.WithMaxDistance(comp.Sound.Range).WithVolume(comp.Sound.Volume)
+                );
             }
+
+            if (TerminatingOrDeleted(comp.ActiveServer))
+                comp.ActiveServer = null;
 
             if (comp.ActiveServer == null &&
                 comp.Loader != default &&
@@ -82,104 +101,154 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
                 continue;
             }
 
+            foreach (var (chatId, chatState) in messengerUiState.Chats)
+            {
+                chatState.IsMuted = comp.MutedChats.Contains(chatId);
+            }
+
             EnqueueUiState(comp.Loader, messengerUiState);
             comp.SendState = false;
         }
     }
 
-    private void OnNetworkPacket(Entity<MessengerClientCartridgeComponent> ent, ref DeviceNetworkPacketEvent args)
+    // ─── S2C handlers ────────────────────────────────────────────────────────
+
+    private void OnServerInfo(Entity<MessengerClientCartridgeComponent> ent, ref MessengerServerInfoEvent args)
     {
-        if (!args.Data.TryGetValue(MessengerNetKeys.Command, out IMessengerCommand? cmd))
-            return;
-
-        switch (cmd)
+        if (ent.Comp.ActiveServer == null)
         {
-            case ServerInfoCommand info:
-                HandleServerInfoPacket(ent, info, args);
-                break;
-
-            case UpdateContactsCommand contacts:
-                HandleContactPacket(ent, contacts);
-                break;
-
-            case UpdateChatsCommand chats:
-                HandleChatPacket(ent, chats);
-                break;
-
-            case UpdateMessagesCommand messages:
-                HandleMessagePacket(ent, messages);
-                break;
-
-            case NewMessageCommand newMsg:
-                HandleNewMessagePacket(ent, newMsg);
-                break;
-
-            case ChatMessageClearedCommand cleared:
-                HandleDeleteMsgInOneChat(ent, cleared);
-                break;
-
-            case ErrorCommand error:
-                EnqueueUiState(ent.Comp.Loader, new MessengerErrorUiState(error.Text));
-                break;
-        }
-    }
-
-    private void HandleServerInfoPacket(
-        Entity<MessengerClientCartridgeComponent> ent,
-        ServerInfoCommand cmd,
-        DeviceNetworkPacketEvent args)
-    {
-        var serverInfo = new ServerInfo
-        {
-            Name = cmd.ServerName,
-            Address = args.SenderAddress,
-        };
-
-        ent.Comp.ActiveServer ??= args.Sender;
-
-        if (!ent.Comp.Servers.TryAdd(args.Sender, serverInfo))
-        {
-            ent.Comp.Servers.Remove(args.Sender);
-            ent.Comp.Servers.Add(args.Sender, serverInfo);
+            ent.Comp.ActiveServer = args.ServerUid;
+            ent.Comp.OwnContactId = args.ContactId;
         }
 
+        ent.Comp.Servers[args.ServerUid] = new ServerInfo { Name = args.ServerName };
         ent.Comp.SendState = true;
     }
 
-    private void HandleContactPacket(Entity<MessengerClientCartridgeComponent> ent, UpdateContactsCommand cmd)
+    private void OnUpdateContacts(Entity<MessengerClientCartridgeComponent> ent, ref MessengerUpdateContactsEvent args)
     {
-        if (cmd.Contacts.Count == 0)
+        if (args.Contacts.Count == 0)
             return;
 
-        EnqueueUiState(ent.Comp.Loader, new MessengerContactUiState(cmd.Contacts));
+        EnqueueUiState(ent.Comp.Loader, new MessengerContactUiState(args.Contacts));
     }
 
-    private void HandleChatPacket(Entity<MessengerClientCartridgeComponent> ent, UpdateChatsCommand cmd)
+    private void OnUpdateChats(Entity<MessengerClientCartridgeComponent> ent, ref MessengerUpdateChatsEvent args)
     {
-        if (cmd.Chats.Count == 0)
+        if (args.Chats.Count == 0)
             return;
 
-        EnqueueUiState(ent.Comp.Loader, new MessengerChatUpdateUiState(cmd.Chats));
+        EnqueueUiState(ent.Comp.Loader, new MessengerChatUpdateUiState(args.Chats));
     }
 
-    private void HandleMessagePacket(Entity<MessengerClientCartridgeComponent> ent, UpdateMessagesCommand cmd)
+    private void OnUpdateMessages(Entity<MessengerClientCartridgeComponent> ent, ref MessengerUpdateMessagesEvent args)
     {
-        if (cmd.Messages.Count == 0)
+        if (args.Messages.Count == 0)
             return;
 
-        EnqueueUiState(ent.Comp.Loader, new MessengerMessagesUiState(cmd.Messages));
+        EnqueueUiState(ent.Comp.Loader, new MessengerMessagesUiState(args.Messages));
     }
 
-    private void HandleNewMessagePacket(Entity<MessengerClientCartridgeComponent> ent, NewMessageCommand cmd)
+    private void OnNewMessage(Entity<MessengerClientCartridgeComponent> ent, ref MessengerNewMessageEvent args)
     {
-        RaiseLocalEvent(ent.Comp.Loader, new RingerPlayRingtoneMessage());
-        EnqueueUiState(ent.Comp.Loader, new MessengerNewChatMessageUiState(cmd.ChatId, cmd.Message));
+        if (!(ent.Comp.OwnContactId.HasValue && args.Message.FromContactId == ent.Comp.OwnContactId.Value) &&
+            !ent.Comp.MutedChats.Contains(args.Message.ChatId))
+            ent.Comp.PlayMusic = true;
+
+        EnqueueUiState(ent.Comp.Loader, new MessengerNewChatMessageUiState(args.ChatId, args.Message));
     }
 
-    private void HandleDeleteMsgInOneChat(Entity<MessengerClientCartridgeComponent> ent, ChatMessageClearedCommand cmd)
+    private void OnChatCleared(Entity<MessengerClientCartridgeComponent> ent, ref MessengerChatClearedEvent args)
     {
-        EnqueueUiState(ent.Comp.Loader, new MessengerDeleteMsgInChatUiState(cmd.ChatId));
+        EnqueueUiState(ent.Comp.Loader, new MessengerDeleteMsgInChatUiState(args.ChatId));
     }
+
+    private void OnServerError(Entity<MessengerClientCartridgeComponent> ent, ref MessengerServerErrorEvent args)
+    {
+        EnqueueUiState(ent.Comp.Loader, new MessengerErrorUiState(args.Text));
+    }
+
+    // ─── UI message handlers (Client → Server) ───────────────────────────────
+
+    private void OnUiMessage(Entity<MessengerClientCartridgeComponent> ent, ref CartridgeMessageEvent args)
+    {
+        if (ent.Comp.ActiveServer == null)
+            return;
+
+        var serverUid = ent.Comp.ActiveServer.Value;
+        var deviceUid = GetEntity(args.LoaderUid);
+
+        switch (args)
+        {
+            // to sync state on UI and on server, client sends what it knows,
+            // server responds with only the missing pieces
+            case MessengerUpdateStateUiEvent e:
+            {
+                if (e.IsFullState)
+                {
+                    ent.Comp.SendState = true;
+                    break;
+                }
+
+                RaiseLocalEvent(serverUid,
+                    new MessengerRequestStateEvent
+                    {
+                        DeviceUid = deviceUid,
+                        ClientCartridgeUid = ent.Owner,
+                        KnownContacts = e.CurrentContacts is { Count: > 0 } ? e.CurrentContacts : null,
+                        KnownMessages = e.CurrentMessages is { Count: > 0 } ? e.CurrentMessages : null,
+                        KnownChats = e.CurrentChats is { Count: > 0 } ? e.CurrentChats : null,
+                    });
+                break;
+            }
+
+            case MessengerSendMessageUiEvent e:
+            {
+                if (string.IsNullOrEmpty(e.MessageText))
+                    break;
+
+                var filtered = _chat.ReplaceWords(e.MessageText);
+
+                _adminLogger.Add(
+                    LogType.MessengerClientCartridge,
+                    LogImpact.Low,
+                    $"Send: sender entity: {ent}, device entity: {args.LoaderUid}, chatID: {e.ChatId}, msg: {e.MessageText}, filtered: {filtered}");
+
+                RaiseLocalEvent(serverUid,
+                    new MessengerSendMessageEvent
+                    {
+                        DeviceUid = deviceUid,
+                        ClientCartridgeUid = ent.Owner,
+                        ChatId = e.ChatId,
+                        MessageText = filtered,
+                    });
+                break;
+            }
+
+            case MessengerClearChatUiMessageEvent e:
+            {
+                RaiseLocalEvent(serverUid,
+                    new MessengerDeleteChatMessagesEvent
+                    {
+                        DeviceUid = deviceUid,
+                        ClientCartridgeUid = ent.Owner,
+                        ChatId = e.ChatId,
+                    });
+                break;
+            }
+
+            case MessengerMuteChatUiMessageEvent e:
+            {
+                if (!ent.Comp.MutedChats.Remove(e.ChatId))
+                    ent.Comp.MutedChats.Add(e.ChatId);
+
+                ent.Comp.SendState = true;
+                break;
+            }
+        }
+    }
+
+    // ─── Helpers ─────────────────────────────────────────────────────────────
 
     private void OnInstall(Entity<MessengerClientCartridgeComponent> ent, ref CartridgeAddedEvent args)
     {
@@ -189,24 +258,7 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
             return;
 
         ent.Comp.IsInstalled = true;
-
         BroadcastCheckServer(ent, args.Loader);
-    }
-
-    private void BroadcastCheckServer(EntityUid senderUid, EntityUid loaderUid)
-    {
-        var deviceMapId = Transform(loaderUid).MapID;
-        var activeServersFrequency = _messengerServerSystem.ActiveServersFrequency(deviceMapId);
-
-        foreach (var frequency in activeServersFrequency)
-        {
-            var payload = new NetworkPayload
-            {
-                [MessengerNetKeys.Command] = new CheckServerCommand{ DeviceUid = loaderUid },
-            };
-
-            _deviceNetworkSystem.QueuePacket(senderUid, null, payload, frequency: frequency);
-        }
     }
 
     private void OnUiReady(Entity<MessengerClientCartridgeComponent> ent, ref CartridgeUiReadyEvent args)
@@ -221,86 +273,26 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
             new MessengerErrorUiState(Loc.GetString("messenger-error-server-not-found")));
     }
 
-    private void OnUiMessage(Entity<MessengerClientCartridgeComponent> ent, ref CartridgeMessageEvent args)
+    /// <summary>
+    /// Discovers messenger servers on the same map by raising
+    /// <see cref="MessengerCheckServerEvent"/> on each powered server entity.
+    /// </summary>
+    private void BroadcastCheckServer(EntityUid cartridgeUid, EntityUid loaderUid)
     {
-        var serverAddress = GetServerAddress(ref ent.Comp);
-        if (serverAddress == null)
-            return;
+        var mapId = Transform(loaderUid).MapID;
 
-        switch (args)
+        var query = EntityQueryEnumerator<MessengerServerComponent, ApcPowerReceiverComponent, TransformComponent>();
+        while (query.MoveNext(out var serverUid, out _, out var power, out var xform))
         {
-            // to sync state on UI and on server, client send current state,
-            // and if server decide it will send missing state
-            case MessengerUpdateStateUiEvent e:
-            {
-                if (e.IsFullState)
+            if (xform.MapID != mapId || !power.Powered)
+                continue;
+
+            RaiseLocalEvent(serverUid,
+                new MessengerCheckServerEvent
                 {
-                    ent.Comp.SendState = true;
-                    break;
-                }
-
-                var cmd = new RequestStateCommand
-                {
-                    FullState = false,
-                    KnownContacts = e.CurrentContacts is { Count: > 0 } ? e.CurrentContacts : null,
-                    KnownMessages = e.CurrentMessages is { Count: > 0 } ? e.CurrentMessages : null,
-                    KnownChats = e.CurrentChats is { Count: > 0 } ? e.CurrentChats : null,
-                    DeviceUid = GetEntity(args.LoaderUid),
-                };
-
-                var payload = new NetworkPayload
-                {
-                    [MessengerNetKeys.Command] = cmd,
-                };
-
-                _deviceNetworkSystem.QueuePacket(ent, serverAddress, payload);
-                break;
-            }
-
-            case MessengerSendMessageUiEvent e:
-            {
-                if (string.IsNullOrEmpty(e.MessageText))
-                    break;
-
-                var filtered = _chat.ReplaceWords(e.MessageText);
-
-                var cmd = new SendMessageCommand
-                {
-                    ChatId = e.ChatId,
-                    MessageText = filtered,
-                    DeviceUid = GetEntity(args.LoaderUid),
-                };
-
-                var payload = new NetworkPayload
-                {
-                    [MessengerNetKeys.Command] = cmd,
-                };
-
-                _adminLogger.Add(
-                    LogType.MessengerClientCartridge,
-                    LogImpact.Low,
-                    $"Send: sender entity: {ent}, device entity: {args.LoaderUid}, chatID: {e.ChatId}, msg: {e.MessageText}, filtered: {filtered}");
-
-                _deviceNetworkSystem.QueuePacket(ent, serverAddress, payload);
-                break;
-            }
-
-            case MessengerClearChatUiMessageEvent e:
-            {
-                var cmd = new DeleteChatMessagesCommand
-                {
-                    ChatId = e.ChatId,
-                    DeviceUid = GetEntity(args.LoaderUid),
-                };
-
-                var payload = new NetworkPayload
-                {
-                    [MessengerNetKeys.Command] = cmd,
-                };
-
-                _deviceNetworkSystem.QueuePacket(ent, serverAddress, payload);
-                break;
-            }
+                    DeviceUid = loaderUid,
+                    ClientCartridgeUid = cartridgeUid,
+                });
         }
     }
 
@@ -309,9 +301,11 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
         _statesQueue.Enqueue(new QueueBoundUserInterfaceState(loaderUid, messengerUiState));
     }
 
-    private static string? GetServerAddress(ref MessengerClientCartridgeComponent component)
+    private static SoundPathSpecifier GetSound(MessengerClientCartridgeComponent comp)
     {
-        return component.ActiveServer == null ? null : component.Servers[component.ActiveServer.Value].Address;
+        return comp.Sound.List.TryGetValue(comp.CurrentSound, out var soundPath)
+            ? new SoundPathSpecifier(soundPath)
+            : new SoundPathSpecifier("/Audio/SS220/Messenger/notify_classic.ogg");
     }
 }
 
