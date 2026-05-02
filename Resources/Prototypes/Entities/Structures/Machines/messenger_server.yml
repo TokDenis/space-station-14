@@ -60,11 +60,6 @@
     - type: Machine
       board: PDANanotrasenMessengerServerCircuitboard
     - type: StationLimitedNetwork
-    - type: DeviceNetwork
-      deviceNetId: Wireless
-      receiveFrequencyId: MessengerServer
-      transmitFrequencyId: MessengerClient
-      prefix: device-address-prefix-msg-server
     - type: WirelessNetworkConnection
       range: 500
     - type: MessengerServer
@@ -79,11 +74,6 @@
   description: Receives and store messages.
   components:
     - type: StationLimitedNetwork
-    - type: DeviceNetwork
-      deviceNetId: Wireless
-      receiveFrequencyId: MessengerServer
-      transmitFrequencyId: MessengerClient
-      prefix: device-address-prefix-msg-server
     - type: WirelessNetworkConnection
       range: 500
     - type: MessengerServer

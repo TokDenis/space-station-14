@@ -110,14 +110,14 @@
         sprite:  Objects/Misc/books.rsi
         state: book_icon
     - type: MessengerClientCartridge
-    - type: StationLimitedNetwork
-    - type: DeviceNetwork
-      deviceNetId: Wireless
-      receiveFrequencyId: MessengerClient
-      transmitFrequencyId: MessengerServer
-      prefix: device-address-prefix-msg-client
-    - type: WirelessNetworkConnection
-      range: 500
+      sound:
+        volume: -4
+        range: 3
+        list:
+          - "/Audio/SS220/Messenger/notify_classic.ogg"
+          - "/Audio/SS220/Messenger/notify_pip.ogg"
+          - "/Audio/SS220/Messenger/notify_pum.ogg"
+          - "/Audio/SS220/Messenger/notify_bell.ogg"
 
 - type: entity
   parent: BaseItem

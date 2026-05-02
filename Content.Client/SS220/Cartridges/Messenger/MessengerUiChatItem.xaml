@@ -1,0 +1,9 @@
+<messenger:MessengerUiChatItem xmlns:messenger="clr-namespace:Content.Client.SS220.Cartridges.Messenger"
+                               xmlns="https://spacestation14.io">
+    <Button Name="OpenChatHistoryButton" Access="Public" HorizontalExpand="True" Mode="Press" Margin="2 1 2 1">
+        <BoxContainer Orientation="Vertical" HorizontalExpand="True" Margin="6 4 6 4">
+            <Label Name="ChatName" Access="Public" Text="" HorizontalAlignment="Left" HorizontalExpand="True"/>
+            <Label Name="LastMessage" Access="Public" Text="" HorizontalAlignment="Left" HorizontalExpand="True"/>
+        </BoxContainer>
+    </Button>
+</messenger:MessengerUiChatItem>
