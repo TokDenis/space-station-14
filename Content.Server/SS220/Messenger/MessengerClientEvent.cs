@@ -17,38 +17,36 @@ public interface IMessengerClientEvent
 /// Raised by client on all server entities (map-local) to register and receive
 /// a <see cref="MessengerServerInfoEvent"/> response.
 /// </summary>
-public sealed class MessengerCheckServerEvent : EntityEventArgs, IMessengerClientEvent
-{
-    public EntityUid DeviceUid { get; init; }
-    public EntityUid ClientCartridgeUid { get; init; }
-}
+[ByRefEvent]
+public record struct MessengerCheckServerEvent(EntityUid DeviceUid, EntityUid ClientCartridgeUid)
+    : IMessengerClientEvent;
 
 /// <summary>
 /// Raised by client on its active server to request missing state
 /// (contacts/chats/messages not yet known to the client).
 /// </summary>
-public sealed class MessengerRequestStateEvent : EntityEventArgs, IMessengerClientEvent
-{
-    public EntityUid DeviceUid { get; init; }
-    public EntityUid ClientCartridgeUid { get; init; }
-    public HashSet<uint>? KnownChats { get; init; }
-    public HashSet<uint>? KnownContacts { get; init; }
-    public HashSet<uint>? KnownMessages { get; init; }
-}
+[ByRefEvent]
+public record struct MessengerRequestStateEvent(
+    EntityUid DeviceUid,
+    EntityUid ClientCartridgeUid,
+    HashSet<uint>? KnownChats,
+    HashSet<uint>? KnownContacts,
+    HashSet<uint>? KnownMessages)
+    : IMessengerClientEvent;
 
 /// <summary>Raised by client on its active server to send a chat message.</summary>
-public sealed class MessengerSendMessageEvent : EntityEventArgs, IMessengerClientEvent
-{
-    public EntityUid DeviceUid { get; init; }
-    public EntityUid ClientCartridgeUid { get; init; }
-    public uint ChatId { get; init; }
-    public string MessageText { get; init; } = string.Empty;
-}
+[ByRefEvent]
+public record struct MessengerSendMessageEvent(
+    EntityUid DeviceUid,
+    EntityUid ClientCartridgeUid,
+    uint ChatId,
+    string MessageText)
+    : IMessengerClientEvent;
 
 /// <summary>Raised by client on its active server to clear all messages in a chat.</summary>
-public sealed class MessengerDeleteChatMessagesEvent : EntityEventArgs, IMessengerClientEvent
-{
-    public EntityUid DeviceUid { get; init; }
-    public EntityUid ClientCartridgeUid { get; init; }
-    public uint ChatId { get; init; }
-}
+[ByRefEvent]
+public record struct MessengerDeleteChatMessagesEvent(
+    EntityUid DeviceUid,
+    EntityUid ClientCartridgeUid,
+    uint ChatId)
+    : IMessengerClientEvent;

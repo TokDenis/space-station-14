@@ -8,46 +8,29 @@ namespace Content.Server.SS220.Messenger;
 /// Raised by server on a client cartridge entity in response to
 /// <see cref="MessengerCheckServerEvent"/>.
 /// </summary>
-public sealed class MessengerServerInfoEvent : EntityEventArgs
-{
-    public EntityUid ServerUid { get; init; }
-    public string ServerName { get; init; } = string.Empty;
-    public uint ContactId { get; init; }
-}
+[ByRefEvent]
+public record struct MessengerServerInfoEvent(EntityUid ServerUid, string ServerName, uint ContactId);
 
 /// <summary>Raised by server on a client cartridge to push contact data.</summary>
-public sealed class MessengerUpdateContactsEvent : EntityEventArgs
-{
-    public List<MessengerContact> Contacts { get; init; } = null!;
-}
+[ByRefEvent]
+public record struct MessengerUpdateContactsEvent(List<MessengerContact> Contacts);
 
 /// <summary>Raised by server on a client cartridge to push chat data.</summary>
-public sealed class MessengerUpdateChatsEvent : EntityEventArgs
-{
-    public List<MessengerChat> Chats { get; init; } = null!;
-}
+[ByRefEvent]
+public record struct MessengerUpdateChatsEvent(List<MessengerChat> Chats);
 
 /// <summary>Raised by server on a client cartridge to push message data.</summary>
-public sealed class MessengerUpdateMessagesEvent : EntityEventArgs
-{
-    public List<MessengerMessage> Messages { get; init; } = null!;
-}
+[ByRefEvent]
+public record struct MessengerUpdateMessagesEvent(List<MessengerMessage> Messages);
 
 /// <summary>Broadcast by server on all relevant client cartridges when a new message arrives.</summary>
-public sealed class MessengerNewMessageEvent : EntityEventArgs
-{
-    public uint ChatId { get; init; }
-    public MessengerMessage Message { get; init; } = null!;
-}
+[ByRefEvent]
+public record struct MessengerNewMessageEvent(uint ChatId, MessengerMessage Message);
 
 /// <summary>Raised by server on a client cartridge when a chat's messages are cleared.</summary>
-public sealed class MessengerChatClearedEvent : EntityEventArgs
-{
-    public uint ChatId { get; init; }
-}
+[ByRefEvent]
+public record struct MessengerChatClearedEvent(uint ChatId);
 
 /// <summary>Raised by server on a client cartridge to report an error.</summary>
-public sealed class MessengerServerErrorEvent : EntityEventArgs
-{
-    public string Text { get; init; } = string.Empty;
-}
+[ByRefEvent]
+public record struct MessengerServerErrorEvent(string Text);

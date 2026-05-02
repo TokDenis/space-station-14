@@ -79,13 +79,8 @@ public sealed class MessengerServerSystem : EntitySystem
         if (!TryRegisterByIdCard(server, args.DeviceUid, args.ClientCartridgeUid, out var contactId))
             return;
 
-        RaiseLocalEvent(args.ClientCartridgeUid,
-            new MessengerServerInfoEvent
-            {
-                ServerUid = server.Owner,
-                ServerName = server.Comp.Name,
-                ContactId = contactId.Id,
-            });
+        var infoEv = new MessengerServerInfoEvent(server.Owner, server.Comp.Name, contactId.Id);
+        RaiseLocalEvent(args.ClientCartridgeUid, ref infoEv);
     }
 
     private void OnRequestState(Entity<MessengerServerComponent> ent, ref MessengerRequestStateEvent args)
@@ -115,13 +110,9 @@ public sealed class MessengerServerSystem : EntitySystem
 
         if (actualContactIds.Count > 0)
         {
-            RaiseLocalEvent(args.ClientCartridgeUid,
-                new MessengerUpdateContactsEvent
-                {
-                    Contacts = actualContactIds
-                        .Select(id => ent.Comp.GetContact(new ContactId(id)))
-                        .ToList(),
-                });
+            var contactsEv = new MessengerUpdateContactsEvent(
+                actualContactIds.Select(id => ent.Comp.GetContact(new ContactId(id))).ToList());
+            RaiseLocalEvent(args.ClientCartridgeUid, ref contactsEv);
         }
 
         //
@@ -138,13 +129,9 @@ public sealed class MessengerServerSystem : EntitySystem
 
         if (requiredMessageIds.Count > 0)
         {
-            RaiseLocalEvent(args.ClientCartridgeUid,
-                new MessengerUpdateMessagesEvent
-                {
-                    Messages = requiredMessageIds
-                        .Select(id => ent.Comp.GetMessage(new MessageId(id)))
-                        .ToList(),
-                });
+            var messagesEv = new MessengerUpdateMessagesEvent(
+                requiredMessageIds.Select(id => ent.Comp.GetMessage(new MessageId(id))).ToList());
+            RaiseLocalEvent(args.ClientCartridgeUid, ref messagesEv);
         }
 
         //
@@ -160,11 +147,8 @@ public sealed class MessengerServerSystem : EntitySystem
 
         if (missingChats.Count > 0)
         {
-            RaiseLocalEvent(args.ClientCartridgeUid,
-                new MessengerUpdateChatsEvent
-                {
-                    Chats = missingChats,
-                });
+            var chatsEv = new MessengerUpdateChatsEvent(missingChats);
+            RaiseLocalEvent(args.ClientCartridgeUid, ref chatsEv);
         }
     }
 
@@ -206,13 +190,8 @@ public sealed class MessengerServerSystem : EntitySystem
         chat.LastMessageId = msgKey.Id;
 
         // 4. broadcast
-        BroadcastToChat(ent,
-            chatId,
-            new MessengerNewMessageEvent
-            {
-                ChatId = chatId.Id,
-                Message = message,
-            });
+        var newMsgEv = new MessengerNewMessageEvent(chatId.Id, message);
+        BroadcastToChat(ent, chatId, ref newMsgEv);
     }
 
     private void OnDeleteChatMessages(Entity<MessengerServerComponent> ent, ref MessengerDeleteChatMessagesEvent args)
@@ -233,23 +212,20 @@ public sealed class MessengerServerSystem : EntitySystem
         chat.MessagesId.Clear();
         chat.LastMessageId = null;
 
-        RaiseLocalEvent(args.ClientCartridgeUid,
-            new MessengerChatClearedEvent
-            {
-                ChatId = args.ChatId,
-            });
+        var clearedEv = new MessengerChatClearedEvent(args.ChatId);
+        RaiseLocalEvent(args.ClientCartridgeUid, ref clearedEv);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
-    private void BroadcastToChat(Entity<MessengerServerComponent> ent, ChatId chat, MessengerNewMessageEvent evt)
+    private void BroadcastToChat(Entity<MessengerServerComponent> ent, ChatId chat, ref MessengerNewMessageEvent evt)
     {
         var members = ent.Comp.GetChat(chat).MembersId;
         foreach (var memberId in members)
         {
             foreach (var cartridgeUid in ent.Comp.GetClientCartridges(new ContactId(memberId)))
             {
-                RaiseLocalEvent(cartridgeUid, evt);
+                RaiseLocalEvent(cartridgeUid, ref evt);
             }
         }
     }
@@ -372,13 +348,13 @@ public sealed class MessengerServerSystem : EntitySystem
             var chatState = server.Comp.GetChat(chatId);
 
             // notify all existing clients of this contact about the new chat and new contact
-            var updateChatEvt = new MessengerUpdateChatsEvent { Chats = [chatState] };
-            var updateContactEvt = new MessengerUpdateContactsEvent { Contacts = [newContact] };
+            var updateChatEvt = new MessengerUpdateChatsEvent([chatState]);
+            var updateContactEvt = new MessengerUpdateContactsEvent([newContact]);
 
             foreach (var existingCartridgeUid in server.Comp.GetClientCartridges(existingContactId))
             {
-                RaiseLocalEvent(existingCartridgeUid, updateChatEvt);
-                RaiseLocalEvent(existingCartridgeUid, updateContactEvt);
+                RaiseLocalEvent(existingCartridgeUid, ref updateChatEvt);
+                RaiseLocalEvent(existingCartridgeUid, ref updateContactEvt);
             }
         }
 

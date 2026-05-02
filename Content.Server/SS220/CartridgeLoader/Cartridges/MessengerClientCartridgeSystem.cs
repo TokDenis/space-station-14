@@ -190,15 +190,13 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
                     break;
                 }
 
-                RaiseLocalEvent(serverUid,
-                    new MessengerRequestStateEvent
-                    {
-                        DeviceUid = deviceUid,
-                        ClientCartridgeUid = ent.Owner,
-                        KnownContacts = e.CurrentContacts is { Count: > 0 } ? e.CurrentContacts : null,
-                        KnownMessages = e.CurrentMessages is { Count: > 0 } ? e.CurrentMessages : null,
-                        KnownChats = e.CurrentChats is { Count: > 0 } ? e.CurrentChats : null,
-                    });
+                var requestEv = new MessengerRequestStateEvent(
+                    deviceUid,
+                    ClientCartridgeUid: ent.Owner,
+                    KnownChats: e.CurrentChats is { Count: > 0 } ? e.CurrentChats : null,
+                    KnownContacts: e.CurrentContacts is { Count: > 0 } ? e.CurrentContacts : null,
+                    KnownMessages: e.CurrentMessages is { Count: > 0 } ? e.CurrentMessages : null);
+                RaiseLocalEvent(serverUid, ref requestEv);
                 break;
             }
 
@@ -214,26 +212,15 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
                     LogImpact.Low,
                     $"Send: sender entity: {ent}, device entity: {args.LoaderUid}, chatID: {e.ChatId}, msg: {e.MessageText}, filtered: {filtered}");
 
-                RaiseLocalEvent(serverUid,
-                    new MessengerSendMessageEvent
-                    {
-                        DeviceUid = deviceUid,
-                        ClientCartridgeUid = ent.Owner,
-                        ChatId = e.ChatId,
-                        MessageText = filtered,
-                    });
+                var sendEv = new MessengerSendMessageEvent(deviceUid, ent.Owner, e.ChatId, filtered);
+                RaiseLocalEvent(serverUid, ref sendEv);
                 break;
             }
 
             case MessengerClearChatUiMessageEvent e:
             {
-                RaiseLocalEvent(serverUid,
-                    new MessengerDeleteChatMessagesEvent
-                    {
-                        DeviceUid = deviceUid,
-                        ClientCartridgeUid = ent.Owner,
-                        ChatId = e.ChatId,
-                    });
+                var deleteEv = new MessengerDeleteChatMessagesEvent(deviceUid, ent.Owner, e.ChatId);
+                RaiseLocalEvent(serverUid, ref deleteEv);
                 break;
             }
 
@@ -298,12 +285,8 @@ public sealed class MessengerClientCartridgeSystem : EntitySystem
             if (xform.MapID != mapId || !power.Powered)
                 continue;
 
-            RaiseLocalEvent(serverUid,
-                new MessengerCheckServerEvent
-                {
-                    DeviceUid = loaderUid,
-                    ClientCartridgeUid = cartridgeUid,
-                });
+            var checkEv = new MessengerCheckServerEvent(loaderUid, cartridgeUid);
+            RaiseLocalEvent(serverUid, ref checkEv);
         }
     }
 
